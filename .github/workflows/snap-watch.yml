@@ -1,46 +1,59 @@
+Snap watch
+ · YML
 name: Snap watch
-
+ 
 on:
   schedule:
     - cron: "*/10 * * * *"
   workflow_dispatch:
-
+    inputs:
+      send_test:
+        description: "Send a test notification to my phone"
+        type: boolean
+        default: false
+ 
 permissions:
   actions: write
   contents: read
-
+ 
 concurrency:
   group: snap-watch
   cancel-in-progress: false
-
+ 
 jobs:
   check:
     runs-on: ubuntu-latest
     timeout-minutes: 8
     steps:
       - uses: actions/checkout@v4
-
+ 
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-
+ 
       - name: Install tools
         run: |
           pip install playwright
           playwright install --with-deps chromium
-
+ 
+      - name: Send test notification
+        if: ${{ inputs.send_test }}
+        env:
+          NTFY_TOPIC: ${{ secrets.NTFY_TOPIC }}
+        run: python snap_watcher.py --test
+ 
       - name: Check Snap tickets
         env:
           NTFY_TOPIC: ${{ secrets.NTFY_TOPIC }}
           TRAVEL_DATE: ${{ vars.TRAVEL_DATE }}
         run: python snap_watcher.py --once
-
+ 
       - name: Stop watching after a hit
         if: success() && hashFiles('found.txt') != ''
         env:
           GH_TOKEN: ${{ github.token }}
         run: gh workflow disable "Snap watch" --repo "${{ github.repository }}"
-
+ 
       - name: Save debug files on failure
         if: failure()
         uses: actions/upload-artifact@v4
@@ -50,4 +63,3 @@ jobs:
             debug.png
             debug_inputs.txt
           if-no-files-found: ignore
-
