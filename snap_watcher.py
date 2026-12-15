@@ -28,11 +28,13 @@ ORIGIN = "Rotterdam"
 DESTINATION = "Parijs"            # what gets typed into the "Naar" field
 ORIGIN_MATCH = "rotterdam"        # used to check the route direction on the page
 DEST_MATCH = "paris"
-TRAVEL_DATE = os.environ.get("TRAVEL_DATE") or "2026-12-20"   # YYYY-MM-DD
-NTFY_TOPIC = os.environ.get("NTFY_TOPIC") or "Clongname1324bye"   # must match your ntfy app
+# One or more dates (YYYY-MM-DD), separated by commas, e.g. "2026-12-20,2026-12-22"
+TRAVEL_DATE = os.environ.get("TRAVEL_DATE") or "2026-12-20"
+NTFY_TOPIC = os.environ.get("NTFY_TOPIC") or "longname1324bye"   # must match your ntfy app
 CHECK_EVERY_MIN = 10
 # --------------------------------------------
 
+TRAVEL_DATES = [x for x in re.split(r"[,\s]+", TRAVEL_DATE) if x]
 MONTHS_NL = ["januari", "februari", "maart", "april", "mei", "juni", "juli",
              "augustus", "september", "oktober", "november", "december"]
 STATE_FILE = Path(__file__).with_name("snap_state.json")
@@ -139,18 +141,19 @@ def check(page, debug=False):
                 enabled.append(b.get_attribute("aria-label") or b.inner_text())
         print("Dates with Snap tickets right now:", enabled if enabled else "none")
 
-        d = date.fromisoformat(TRAVEL_DATE)
-        rx = re.compile(rf"\b{d.day} {MONTHS_NL[d.month - 1]} {d.year}")
-        btn = page.get_by_role("button", name=rx)
-        if btn.count() == 0:
-            print("Your date is not shown in the calendar yet.")
-            result = False
-        else:
-            result = btn.first.is_enabled()
+        found = []
+        for ds in TRAVEL_DATES:
+            d = date.fromisoformat(ds)
+            rx = re.compile(rf"\b{d.day} {MONTHS_NL[d.month - 1]} {d.year}")
+            btn = page.get_by_role("button", name=rx)
+            if btn.count() == 0:
+                print(f"{ds}: not shown in the calendar yet.")
+            elif btn.first.is_enabled():
+                found.append(ds)
         if debug:
             page.screenshot(path="debug.png", full_page=True)
             print("Saved debug.png")
-        return result
+        return found
     except Exception:
         dump_page_info(page)
         raise
@@ -187,13 +190,14 @@ def main():
                 available = check(page, debug=args.debug)
                 browser.close()
             state = load_state()
-            print(f"[{stamp}] {TRAVEL_DATE} available = {available}")
+            print(f"[{stamp}] watching {TRAVEL_DATES} -> available: {available if available else 'none'}")
             on_github = bool(os.environ.get("GITHUB_ACTIONS"))
-            if available and (on_github or not state.get("available")):
+            new = [d for d in available if d not in state.get("dates", [])]
+            if available and (on_github or new):
                 Path("found.txt").write_text("found")
                 notify("Snap tickets available!",
-                       f"{ORIGIN} -> {DESTINATION} on {TRAVEL_DATE} is now selectable. Tap to open.")
-            save_state({"available": available})
+                       f"{ORIGIN} -> {DESTINATION}: {', '.join(available)} now selectable. Tap to open.")
+            save_state({"dates": available})
         except Exception as e:
             print(f"[{stamp}] check failed:", file=sys.stderr)
             print("\n".join(str(e).splitlines()[:6]), file=sys.stderr)
